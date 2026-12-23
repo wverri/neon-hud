@@ -225,3 +225,19 @@ test('a previa funciona com render false', { options: { render: false } }, async
   expect(await ui.find({ type: 'Image' })).toBeDefined()
   await ui.unmount()
 })
+
+test('uma imagem colada em WebP aparece com o tamanho e o formato, sem miniatura', async ($, on) => {
+  pasted(on, '[Image #1]', { '1.webp': 2048 })
+  const ui = await $.ui.mount(band() as never)
+  expect(await ui.find({ type: 'Text', text: '[Image #1] · 2 KB · WEBP' })).toBeDefined()
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('PNG e WebP juntos: so o PNG ganha miniatura', async ($, on) => {
+  pasted(on, '[Image #1][Image #2]', { '1.png': 2048, '2.webp': 2048 })
+  const ui = await $.ui.mount(band() as never)
+  expect(await ui.findAll({ type: 'Image' })).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: '[Image #2] · 2 KB · WEBP' })).toBeDefined()
+  await ui.unmount()
+})

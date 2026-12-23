@@ -27,7 +27,24 @@ export type HudTools = {
   recent: HudToolCall[]
 }
 
-export type HudAgent = { id: string; type: string; description: string; status: string }
+export type HudAgent = {
+  id: string
+  type: string
+  description: string
+  status: string
+  model?: string
+  tokens?: number
+  startedAt?: number
+}
+
+/** O cache do prompt da conversa principal, como $.session.usage() o mede. */
+export type HudCache = {
+  isWarm: boolean
+  ttl: string
+  expiresAt?: number
+  recacheTokens?: number
+  missCauses: string[]
+}
 
 export type HudRateLimit = { kind: string; percentUsed: number; resetsAt?: string }
 
@@ -42,6 +59,10 @@ export type HudVitals = {
   costUsd: number
   rateLimits: HudRateLimit[]
   agents: HudAgent[]
+  // Ausentes no estado que uma versao anterior do mod deixou.
+  activeAgents?: number
+  waitingFor?: string
+  cache?: HudCache | null
 }
 
 export type HudTurn = {

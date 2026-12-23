@@ -1,6 +1,6 @@
 import type { ElementTable, RenderChildren, RenderElement } from 'claude-code'
 
-import type { HudContext, HudControl, HudLive, HudPhase, HudSlice, HudTokens, HudTools, HudTurn, HudVitals } from '../types'
+import type { HudAgent, HudCache, HudContext, HudControl, HudLive, HudPhase, HudSlice, HudTokens, HudTools, HudTurn, HudVitals } from '../types'
 import { EFFORTS, MODEL_FAMILIES, familyOf } from './control'
 
 export const PANE = 'neon-hud'
@@ -183,6 +183,40 @@ const AGENT: Record<string, { glyph: string; color: string }> = {
   killed: { glyph: '✗', color: C.red },
 }
 
+const isActiveAgent = (a: { status: string }): boolean => a.status === 'running' || a.status === 'pending' || a.status === 'waiting'
+
+export const ROSTER_KEEP = 8
+
+/** Os ativos primeiro: com muitos agentes, os que ja terminaram nao podem tirar da lista um que ainda roda. */
+export function rosterOf<T extends { status: string }>(agents: readonly T[]): { shown: T[]; active: number } {
+  const active = agents.filter(isActiveAgent)
+  const done = agents.filter(a => !isActiveAgent(a))
+  const room = Math.max(0, ROSTER_KEEP - active.length)
+  return { shown: [...active.slice(-ROSTER_KEEP), ...(room > 0 ? done.slice(-room) : [])], active: active.length }
+}
+
+/** Modelo, tokens e, enquanto roda, ha quanto tempo: `sonnet 45k 2m`. Vazio num Claude Code que nao os informa. */
+export function agentMeta(a: HudAgent, now: number): string {
+  const model = a.model ? (familyOf(a.model) ?? shortModel(a.model)) : ''
+  const used = a.tokens ? ktok(a.tokens) : ''
+  const age = a.startedAt && isActiveAgent(a) ? left(now - a.startedAt) : ''
+  return [model, used, age].filter(part => part !== '').join(' ')
+}
+
+// Segundos perto do fim, minutos longe dele.
+function left(ms: number): string {
+  return ms < 600_000 ? seconds(ms) : span(ms)
+}
+
+/** A linha do cache do prompt: quanto falta para expirar, ou o que o proximo pedido regrava. */
+export function cacheLine(c: HudCache, now: number): { label: string; color: string; note: string } {
+  const remaining = c.expiresAt === undefined ? 0 : c.expiresAt - now
+  if (c.isWarm && remaining > 0) return { label: 'warm', color: remaining < 60_000 ? C.amber : C.green, note: `${c.ttl} · expires in ${left(remaining)}` }
+  return { label: 'cold', color: C.amber, note: c.recacheTokens ? `${ktok(c.recacheTokens)} to recache` : c.ttl }
+}
+
+export const missText = (causes: readonly string[]): string => causes.map(cause => cause.replace(/_/g, ' ')).join(', ')
+
 export type PaneActions = { model: (value: string) => void; effort: (value: string) => void; ultracode: (isOn: boolean) => void }
 
 // Card MODEL: as familias como opcoes de radio, o effort como a barra do VS Code e o ultracode como chave.
@@ -205,18 +239,21 @@ function drawControl({ Box, Text, Button }: ElementTable, ctl: HudControl, liveM
         </Box>
       ) : (
         families.length > 0 && (
-          <Box flexWrap="wrap">
-            {label('model')}
-            {families.map(f => (
-              <Box key={f} marginRight={2}>
-                <Button key={`model:${f}`} plain onPress={() => pick.model(f)}>
-                  <Text color={f === family ? C.cyan : C.dim} bold={f === family}>
-                    {f === family ? '● ' : '○ '}
-                    {f}
-                  </Text>
-                </Button>
-              </Box>
-            ))}
+          <Box>
+            <Box flexShrink={0}>{label('model')}</Box>
+            {/* Numa caixa propria, a familia que quebra de linha fica alinhada com as outras. */}
+            <Box flexWrap="wrap" flexShrink={1}>
+              {families.map(f => (
+                <Box key={f} marginRight={2}>
+                  <Button key={`model:${f}`} plain onPress={() => pick.model(f)}>
+                    <Text color={f === family ? C.cyan : C.dim} bold={f === family}>
+                      {f === family ? '● ' : '○ '}
+                      {f}
+                    </Text>
+                  </Button>
+                </Box>
+              ))}
+            </Box>
           </Box>
         )
       )}
@@ -281,7 +318,11 @@ export function drawPane(el: ElementTable, { l, t, tl, v, tn, cx, ctl }: PaneSta
     </Box>
   )
 
-  const phase = PHASE[l.phase]
+  // Uma pergunta aberta (permissao, dialogo de plano) para o turno: vale mais que a fase do modelo.
+  // Um dialogo que a propria pessoa abriu, como o /config, nao conta.
+  const waitingFor = v.waitingFor && v.waitingFor !== 'dialog open' ? v.waitingFor : ''
+  const phase = waitingFor ? { label: 'NEEDS YOU', color: C.red } : PHASE[l.phase]
+  const doing = waitingFor || (l.phase === 'EXEC' ? l.detail : '')
   const pulse = l.phase !== 'IDLE' && Math.floor(v.now / 1500) % 2 === 1
   const model = shortModel(v.model || l.model)
   const tps = l.phase === 'IDLE' ? l.lastTps : l.liveTps || l.lastTps
@@ -301,8 +342,11 @@ export function drawPane(el: ElementTable, { l, t, tl, v, tn, cx, ctl }: PaneSta
   const topMax = Math.max(1, ...topTools.map(([, n]) => n))
   const nameW = Math.min(14, Math.max(8, Math.floor(iw * 0.35)))
   const toolBarW = Math.max(4, iw - nameW - 5)
-  const active = v.agents.filter(a => a.status === 'running' || a.status === 'pending' || a.status === 'waiting')
-  const shown = [...active, ...v.agents.filter(a => !active.includes(a))].slice(0, 5)
+  const roster = rosterOf(v.agents)
+  const active = v.activeAgents ?? roster.active
+  const shown = roster.shown.slice(0, 5)
+  const hidden = active - shown.filter(isActiveAgent).length
+  const cache = v.cache ? cacheLine(v.cache, v.now) : null
 
   return (
     <Box flexDirection="column" paddingX={1}>
@@ -328,7 +372,7 @@ export function drawPane(el: ElementTable, { l, t, tl, v, tn, cx, ctl }: PaneSta
       {tn.startedAt > 0 ? (
         <Text color={C.dim} wrap="truncate-end">
           turn <Text color={C.text}>{seconds(v.now - tn.startedAt)}</Text>
-          <Text color={C.amber}>{l.phase === 'EXEC' && l.detail ? `  › ${l.detail}` : ''}</Text>
+          <Text color={C.amber}>{doing ? `  › ${doing}` : ''}</Text>
         </Text>
       ) : (
         <Text color={C.dim} wrap="truncate-end">
@@ -432,6 +476,16 @@ export function drawPane(el: ElementTable, { l, t, tl, v, tn, cx, ctl }: PaneSta
             {metric('CACHE READ', fmt(t.cacheRead), C.cyan)}
             {metric('CACHE WRITE', fmt(t.cacheWrite), C.violet)}
           </Box>
+          {cache && (
+            <Text color={C.dim} wrap="truncate-end">
+              cache <Text color={cache.color}>{cache.label}</Text> · {cache.note}
+            </Text>
+          )}
+          {v.cache && v.cache.missCauses.length > 0 && (
+            <Text color={C.dim} wrap="truncate-end">
+              last miss: {missText(v.cache.missCauses)}
+            </Text>
+          )}
         </Box>,
       )}
 
@@ -466,20 +520,31 @@ export function drawPane(el: ElementTable, { l, t, tl, v, tn, cx, ctl }: PaneSta
 
       {card(
         'AGENTS',
-        active.length > 0,
-        <Text color={active.length ? C.cyan : C.dim}>{active.length} active</Text>,
+        active > 0,
+        <Text color={active ? C.cyan : C.dim}>{active} active</Text>,
         <Box flexDirection="column">
           {shown.length === 0 && <Text color={C.dim}>No agents running</Text>}
           {shown.map(a => {
             const look = AGENT[a.status] ?? { glyph: '·', color: C.dim }
+            const meta = agentMeta(a, v.now)
             return (
-              <Text wrap="truncate-end">
-                <Text color={look.color}>{look.glyph} </Text>
-                <Text color={C.text}>{a.type}</Text>
-                <Text color={C.dim}> {a.description}</Text>
-              </Text>
+              <Box justifyContent="space-between">
+                <Box flexShrink={1}>
+                  <Text wrap="truncate-end">
+                    <Text color={look.color}>{look.glyph} </Text>
+                    <Text color={C.text}>{a.type}</Text>
+                    <Text color={C.dim}> {a.description}</Text>
+                  </Text>
+                </Box>
+                {meta && (
+                  <Box flexShrink={0} marginLeft={1}>
+                    <Text color={C.label}>{meta}</Text>
+                  </Box>
+                )}
+              </Box>
             )
           })}
+          {hidden > 0 && <Text color={C.dim}>+{hidden} more active</Text>}
         </Box>,
       )}
 

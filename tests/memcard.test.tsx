@@ -52,6 +52,15 @@ test('countCardLines desiste de um formato desconhecido', async () => {
   expect(countCardLines({ type: 'Text', props: {} })).toBeUndefined()
 })
 
+// O desenho do claude-mem 17 num terminal largo: titulo e primeiras linhas ao lado da marca, o resto embaixo.
+test('countCardLines soma as linhas ao lado da marca e as de baixo', async () => {
+  const text = (children: unknown = 'x') => ({ type: 'Text', props: {}, children: [children] })
+  const box = (...children: unknown[]) => ({ type: 'Box', props: {}, children })
+  const card = box(box(box(text('claude-mem'), [text(text()), text()]), box({ type: 'Raster', props: {} })), [text(), text(), text()])
+  expect(countCardLines(card)).toBe(5)
+  expect(countCardLines(box(box(box(text('claude-mem'), [text(), text()]), box({ type: 'Raster', props: {} })), []))).toBe(2)
+})
+
 test('o card do claude-mem vira uma linha CLAUDE-MEM recolhida', async ($, on) => {
   const engine = memCard(on)
   const ui = await $.ui.mount(placed() as never)

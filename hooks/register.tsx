@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, PluginOptions, Register, RenderElement, RenderSurface } from 'claude-code'
 
 import type { HudAgent, HudContext, HudLive, HudPhase, HudSaved, HudTokens, HudTools, HudTurn, HudVitals } from '../types'
-import { PANE, STORE_KEEP, STORE_PREFIX, TITLE, WIDTH, drawPane, toContext } from './hud'
+import { PANE, STORE_KEEP, STORE_PREFIX, TITLE, WIDTH, drawPane, rosterOf, toContext } from './hud'
 import { noteEffort, pickEffort, pickModel, pickUltracode, readControl, refreshControl } from './control'
 import type { ClipboardBackend } from './render/clipboard'
 import { clipboardCommand } from './render/clipboard'
@@ -18,7 +18,7 @@ import { hasRtl } from './render/rtl'
 import type { Style } from './render/theme'
 import { resolveStyle } from './render/theme'
 import type { PastedImage } from './paste'
-import { drawPasteBand, extractImageIds, sameIds, tmpBases } from './paste'
+import { IMAGE_EXTS, drawPasteBand, extractImageIds, sameIds, tmpBases } from './paste'
 import { countCardLines, drawMemHeader, isMemCard, memCardKey, toggleOpen } from './memcard'
 import type { MediaItem } from './media'
 import { MediaRegistry, PixelCache, THUMB_ROWS, decodeBmp, drawMediaStrip, findCandidates, isGenerated } from './media'
@@ -81,6 +81,15 @@ async function refreshContext($: EngineInterface) {
   if (b && b.rawMaxTokens > 0) await update($, context, () => toContext(b))
 }
 
+// O que a sessao espera da pessoa ('' = nada). Um Claude Code sem $.session.info lanca: vale como nada.
+const waitingOn = async ($: EngineInterface): Promise<string> => {
+  try {
+    return (await $.session.info()).state?.waitingFor ?? ''
+  } catch {
+    return ''
+  }
+}
+
 const columnsOf = (viewport?: { columns?: number }) => Math.max(20, (viewport?.columns ?? 100) - 4)
 
 const unfolded = atom({ plugin: 'neon-hud', key: 'render-unfolded' } as const, [] as string[])
@@ -134,9 +143,12 @@ const findImagesDir = async ($: EngineInterface): Promise<string | undefined> =>
 
 const pastedImage = async ($: EngineInterface, dir: string | undefined, id: number): Promise<PastedImage> => {
   if (dir === undefined) return { id }
-  const file = `${dir}/${id}.png`
-  const stat = await $.fs.stat(file).catch(() => undefined)
-  return stat?.kind === 'file' ? { id, file, bytes: stat.size, mtimeMs: stat.mtimeMs } : { id }
+  for (const ext of IMAGE_EXTS) {
+    const file = `${dir}/${id}.${ext}`
+    const stat = await $.fs.stat(file).catch(() => undefined)
+    if (stat?.kind === 'file') return { id, file, bytes: stat.size, mtimeMs: stat.mtimeMs }
+  }
+  return { id }
 }
 
 const showsImages = async ($: EngineInterface): Promise<boolean> => {
@@ -674,6 +686,8 @@ export const register: Register = (on, options: PluginOptions) => {
       .register({
         name: 'hud',
         description: 'Abre o painel NEON//HUD com o status da sessao',
+        // Roda na hora, mesmo com um turno em andamento.
+        immediate: true,
       })
       .catch(() => undefined)
     // Primeiro: o seletor de modelo nao depende do resto do inicio.
@@ -695,8 +709,8 @@ export const register: Register = (on, options: PluginOptions) => {
       await $.command
         .register(
           rendering
-            ? { name: 'neon-hud', description: 'Copia a ultima resposta ou o ultimo bloco de codigo, ou abre uma midia', argumentHint: '[copy [code] | open [N]]' }
-            : { name: 'neon-hud', description: 'Abre uma midia gerada nesta sessao', argumentHint: 'open [N]' },
+            ? { name: 'neon-hud', description: 'Copia a ultima resposta ou o ultimo bloco de codigo, ou abre uma midia', argumentHint: '[copy [code] | open [N]]', immediate: true }
+            : { name: 'neon-hud', description: 'Abre uma midia gerada nesta sessao', argumentHint: 'open [N]', immediate: true },
         )
         .catch(() => undefined)
     }
@@ -729,16 +743,25 @@ export const register: Register = (on, options: PluginOptions) => {
     })
 
     $.clock.every(1500, async () => {
-      const [usage, agents, now, model, turns] = await Promise.all([
+      const [usage, agents, now, model, turns, waitingFor] = await Promise.all([
         $.session.usage(),
         $.agent.list(),
         $.clock.now(),
         $.session.model(),
         $.session.turns(),
+        waitingOn($),
       ])
-      const roster: HudAgent[] = agents
-        .slice(-8)
-        .map(a => ({ id: a.id, type: a.type, description: a.description, status: a.status }))
+      const { shown, active } = rosterOf(agents)
+      const roster: HudAgent[] = shown.map(a => ({
+        id: a.id,
+        type: a.type,
+        description: a.description,
+        status: a.status,
+        model: a.model,
+        tokens: a.tokenCount,
+        startedAt: a.startTime,
+      }))
+      const cache = usage.promptCache
       await update($, vitals, () => ({
         now,
         model,
@@ -750,10 +773,15 @@ export const register: Register = (on, options: PluginOptions) => {
         costUsd: usage.cost?.usd ?? 0,
         rateLimits: usage.rateLimits.map(r => ({ kind: r.kind, percentUsed: r.percentUsed, resetsAt: r.resetsAt })),
         agents: roster,
+        activeAgents: active,
+        waitingFor,
+        cache: cache
+          ? { isWarm: cache.isWarm, ttl: cache.ttl, expiresAt: cache.expiresAt, recacheTokens: cache.recacheTokens, missCauses: [...(cache.lastMissCauses ?? [])] }
+          : null,
       }))
     })
 
-    void $.ui.open({ id: PANE, title: TITLE, columns: WIDTH })
+    void $.ui.open({ id: PANE, title: TITLE, columns: WIDTH }).catch(() => {})
     void refreshContext($).catch(() => {})
 
     return next(e)
@@ -792,12 +820,14 @@ export const register: Register = (on, options: PluginOptions) => {
   })
 
   on('turn.start', async ($, e, next) => {
+    // O engine tambem anuncia o turno de cada subagente: cronometro, custo e contagem sao so do principal.
+    if (e.agentId !== undefined) return next(e)
     const [now, usage] = await Promise.all([$.clock.now(), $.session.usage()])
     await update($, turn, s => ({ ...s, startedAt: now, costAtStart: usage.cost?.usd ?? 0 }))
     await update($, live, (s): HudLive => ({ ...s, phase: 'UPLINK', detail: '', liveTps: 0 }))
     await update($, tokens, t => ({ ...t, turns: t.turns + 1 }))
     // Um /model digitado entre turnos muda a linha do /config: o seletor acompanha.
-    if (e.agentId === undefined) void refreshControl($).catch(() => {})
+    void refreshControl($).catch(() => {})
     await primeTools($, tracker).catch(() => {})
 
     return next(e)
@@ -1019,6 +1049,8 @@ export const register: Register = (on, options: PluginOptions) => {
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
     if (await prismantisActive($, prismantis)) return next(e)
+    // O ctrl+o mostra a linha inteira, e a de espera ("Waiting for 2 background agents to finish") so o engine escreve.
+    if (e.props.isExpanded || e.props.waitingFor) return next(e)
     const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))
     const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
     return renderTurnDuration($.ui.resolve(e), style, e.props.word, e.props.durationMs, time)
@@ -1040,11 +1072,16 @@ export const register: Register = (on, options: PluginOptions) => {
       if (await prismantisActive($, prismantis)) return next(e)
       await locate($, style)
       if (quiet && isReadOnlyCall(e.props.tool, e.props.input)) rememberCall(readOnlyCalls, e.props.tool_use_id)
-      if (!expandedCalls.has(e.props.tool_use_id)) return renderToolRow($.ui.resolve(e), style, e.props, e.viewport?.columns)
-      return e.props.tool === 'Bash' || e.props.tool === 'PowerShell' ? renderExpandedShell($.ui.resolve(e), style, e.props) : next(e)
+      const isInGroup = expandedCalls.has(e.props.tool_use_id)
+      // isExpanded vem do engine (ctrl+o, --verbose); sem ele, um grupo expandido e a unica pista.
+      if (!(e.props.isExpanded ?? isInGroup)) return renderToolRow($.ui.resolve(e), style, e.props, e.viewport?.columns)
+      // Fora de um grupo a saida e do ToolResult: desenha-la aqui a repetiria.
+      return isInGroup && (e.props.tool === 'Bash' || e.props.tool === 'PowerShell') ? renderExpandedShell($.ui.resolve(e), style, e.props) : next(e)
     })
     on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
       if (await prismantisActive($, prismantis)) return next(e)
+      // No ctrl+o e no --verbose o resultado aparece inteiro, sem cortes do modo quiet nem do card de diff.
+      if (e.props.isExpanded) return next(e)
       if ((e.props.tool === 'Edit' || e.props.tool === 'Write') && !e.props.isErrored) {
         const el = $.ui.resolve(e)
         return renderDiffCard(el, style, e.props.output, folder($, el, await read($, unfolded)), e.props.tool_use_id) ?? next(e)

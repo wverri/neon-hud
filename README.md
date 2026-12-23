@@ -15,13 +15,13 @@ Mod cyberpunk para o [Claude Code](https://claude.com/claude-code) com duas part
 
 | Seção | Conteúdo |
 | --- | --- |
-| Cabeçalho | Fase atual (`STANDBY`, `SENDING`, `THINKING`, `STREAMING`, `RUNNING`), modelo, tempo de sessão, turnos e requisições; durante o turno, um cronômetro e a ferramenta em execução; depois, a duração e o custo do último turno |
-| **Model** | `fable`, `opus`, `sonnet` e `haiku` como opções clicáveis (cada uma só aparece se o `/model` a oferecer), uma barra de effort e a chave do ultracode. A troca de modelo é gravada na linha Model do `/config`, como se fosse feita no menu (as variantes como `opus[1m]` continuam no `/model`); cada ponto da barra é um nível de `low` a `max`, e `◂`/`▸` descem e sobem um, aplicados pelo `/effort`. A chave roda `/effort ultracode on/off` e vale só para a sessão; escolher um nível a desliga, como o `/effort` faz. Escolhido no meio de um turno, vale a partir do próximo. |
+| Cabeçalho | Fase atual (`STANDBY`, `SENDING`, `THINKING`, `STREAMING`, `RUNNING`, ou `NEEDS YOU` quando a sessão espera uma resposta sua, como uma permissão), modelo, tempo de sessão, turnos e requisições; durante o turno, um cronômetro e a ferramenta em execução; depois, a duração e o custo do último turno |
+| **Model** | `fable`, `opus`, `sonnet` e `haiku` como opções clicáveis (cada uma só aparece se o `/model` a oferecer), uma barra de effort e a chave do ultracode. A troca de modelo é gravada na linha Model do `/config`, como se fosse feita no menu (as variantes como `opus[1m]` continuam no `/model`); cada ponto da barra é um nível de `low` a `max`, e `◂`/`▸` descem e sobem um, aplicados pelo `/effort`. A chave roda `/effort ultracode on/off` e vale só para a sessão; ela é independente do nível, então trocar o effort não a desliga. Escolhido no meio de um turno, vale a partir do próximo. |
 | **Throughput** | Tokens por segundo (estimado durante o streaming, exato ao fim de cada requisição), média, pico e histórico das últimas 60 requisições |
 | **Context** | A janela de contexto como uma barra empilhada, uma cor por categoria do `/context` (system prompt, ferramentas, MCP, memória, skills, mensagens em rosa), com espaço livre e buffer de autocompact; abaixo, o total, onde a compactação automática roda e uma legenda com tokens e fatia de cada categoria. O selo de % fica verde, amarelo ou vermelho conforme se aproxima do ponto de compactação. Atualiza a cada turno e após `/compact` |
-| **Tokens** | Entrada, saída, leitura e escrita de cache, somando a sessão principal e os subagentes, mais a taxa de acerto de cache |
+| **Tokens** | Entrada, saída, leitura e escrita de cache, somando a sessão principal e os subagentes, mais a taxa de acerto de cache. Embaixo, o cache do prompt: quente e quanto falta para expirar, ou frio e quantos tokens o próximo pedido regrava, com a causa da última perda |
 | **Spend** | Custo da sessão em US$ (o mesmo valor do `/cost`), custo médio por turno e por hora, e os limites de 5h e 7d do plano, com o tempo até cada reset |
-| **Agents** | Subagentes da sessão, com tipo, status e descrição |
+| **Agents** | Subagentes da sessão, os ativos primeiro, com tipo, status, descrição, modelo, tokens usados e há quanto tempo rodam |
 | **Tools** | Total de chamadas, as ferramentas mais usadas e as últimas chamadas agrupadas (`✓Bash×5`; `✓` ok, `✗` erro, `⟳` rodando) |
 
 O cartão que está em atividade acende em ciano: Throughput durante o streaming, Agents com agente rodando, Tools com ferramenta em execução.
@@ -79,7 +79,7 @@ Todas as opções ficam em `~/.claude/settings.json` (ou em `/config`); depois, 
 | `tableStyle` | `box`, `rules`, `grid`, `minimal` | `box` | Estilo das tabelas. `box` põe cada célula numa caixa. `rules` traça uma linha entre as linhas da tabela. `grid` usa cabeçalho mais grosso e mais espaço. `minimal` mantém só a linha do cabeçalho. |
 | `toolRows` | `true`, `false` | `true` | Uma linha compacta por chamada de ferramenta. |
 | `toolStyle` | `chat`, `tree-dim`, `tree-bold`, `classic` | `chat` | Como as linhas de ferramenta ficam ao lado do texto do Claude. `chat` põe as linhas apagadas à direita. `tree-dim` põe as linhas apagadas sob a frase, com `⎿`. `tree-bold` é igual ao `tree-dim`, com as frases de uma linha em negrito. `classic` mantém o visual original. |
-| `toolOutput` | `full`, `quiet` | `full` | `quiet` resume cada chamada em palavras simples, mantém os diffs e mostra só a última linha de um erro. Precisa de `toolRows`. |
+| `toolOutput` | `full`, `quiet` | `full` | `quiet` resume cada chamada em palavras simples, mantém os diffs e mostra só a última linha de um erro. O `ctrl+o` continua mostrando tudo. Precisa de `toolRows`. |
 | `copyButtons` | `true`, `false` | `true` | Botões de copiar em código, tabelas, diagramas, listas e citações. |
 | `mermaid` | `true`, `false` | `true` | Desenha blocos `mermaid` como arte. Desligado, o código fica como foi escrito. |
 | `mermaidAscii` | `true`, `false` | `false` | Desenha os diagramas com `+ - \| >`, para fontes sem caracteres de caixa. |
@@ -115,22 +115,22 @@ Quando você cola uma imagem no prompt, o rascunho mostra só `[Image #1]`. O ne
 - A miniatura aparece no kitty e no Ghostty, fora do tmux. Nos outros casos aparece só `[Image #N] · 1.4 MB`.
 - Com muitas imagens ou pouca largura, ficam só as legendas.
 - `pastePreview: false` desliga a prévia. Ela não depende de `render`.
-- O neon-hud lê a imagem do arquivo que o Claude Code grava ao colar (`/tmp/claude-<uid>/…/images/N.png`). Esse caminho não faz parte da API de mods: se uma versão nova do Claude Code mudar o caminho, a prévia passa a mostrar `prévia indisponível`.
+- O neon-hud lê a imagem do arquivo que o Claude Code grava ao colar (`/tmp/claude-<uid>/…/images/N.png`). Imagens em WebP, JPEG ou GIF mostram só o nome, o tamanho e o formato. Esse caminho não faz parte da API de mods: se uma versão nova do Claude Code mudar o caminho, a prévia passa a mostrar `prévia indisponível`.
 
 ## Comandos
 
 | Comando | O que faz |
 | --- | --- |
-| `/hud` | Abre o painel (ou reabre, depois de fechado no `×`). |
+| `/hud` | Abre o painel (ou reabre, depois de fechado no `×`). Funciona também no meio de um turno, como o `/neon-hud`. |
 | `/neon-hud copy` | Copia a última resposta do Claude, como foi escrita. |
 | `/neon-hud copy code` | Copia o último bloco de código da última resposta. |
 | `/neon-hud open [N]` | Abre a mídia `N` no app padrão do sistema. Sem `N`, lista as últimas 10 como `[N] nome`. |
 
-`/neon-hud` só existe com `render` ligado.
+`/neon-hud copy` precisa de `render` ligado; `/neon-hud open` funciona com `render` ou `mediaStrip`.
 
 ## Requisitos
 
-Uma versão do Claude Code com suporte a mods de *function hooks* (testado na 2.1.293). Essa API ainda é early access e pode mudar entre versões.
+Uma versão do Claude Code com suporte a mods de *function hooks* (testado na 2.1.356). Essa API ainda é early access e pode mudar entre versões.
 
 ## Instalação
 

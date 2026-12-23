@@ -15,13 +15,13 @@ A cyberpunk mod for [Claude Code](https://claude.com/claude-code) with two parts
 
 | Section | Contents |
 | --- | --- |
-| Header | Current phase (`STANDBY`, `SENDING`, `THINKING`, `STREAMING`, `RUNNING`), model, session time, turns and requests. During a turn it shows a stopwatch and the running tool. Afterwards it shows the last turn's duration and cost. |
-| **Model** | `fable`, `opus`, `sonnet` and `haiku` as clickable options (each one shows only if `/model` offers it), an effort bar and an ultracode switch. A model pick is written to the `/config` Model row, as if made in the menu (variants such as `opus[1m]` stay in `/model`); each dot on the bar is a level from `low` to `max`, and `◂`/`▸` step one down or up, applied through `/effort`. The switch runs `/effort ultracode on/off` and lasts for the session; picking a level turns it off, as `/effort` does. A pick made mid-turn takes effect from the next turn. |
+| Header | Current phase (`STANDBY`, `SENDING`, `THINKING`, `STREAMING`, `RUNNING`, or `NEEDS YOU` when the session waits on your answer, such as a permission), model, session time, turns and requests. During a turn it shows a stopwatch and the running tool. Afterwards it shows the last turn's duration and cost. |
+| **Model** | `fable`, `opus`, `sonnet` and `haiku` as clickable options (each one shows only if `/model` offers it), an effort bar and an ultracode switch. A model pick is written to the `/config` Model row, as if made in the menu (variants such as `opus[1m]` stay in `/model`); each dot on the bar is a level from `low` to `max`, and `◂`/`▸` step one down or up, applied through `/effort`. The switch runs `/effort ultracode on/off` and lasts for the session; it is independent of the level, so changing the effort does not turn it off. A pick made mid-turn takes effect from the next turn. |
 | **Throughput** | Tokens per second (estimated while streaming, exact at the end of each request), average, peak, and a history of the last 60 requests |
 | **Context** | The context window as a stacked bar, one color per `/context` category (system prompt, tools, MCP, memory, skills, messages in pink), with free space and the autocompact buffer. Below it are the total, the point where autocompact runs, and a legend with each category's tokens and share. The % badge turns green, yellow or red as the window approaches the compaction point. Updates every turn and after `/compact`. |
-| **Tokens** | Input, output, cache read and cache write, summed across the main session and subagents, plus the cache hit rate |
+| **Tokens** | Input, output, cache read and cache write, summed across the main session and subagents, plus the cache hit rate. Below, the prompt cache: warm and how long until it expires, or cold and how many tokens the next request caches again, with the cause of the last miss |
 | **Spend** | Session cost in US$ (the same value as `/cost`), average cost per turn and per hour, and the plan's 5h and 7d limits with the time until each reset |
-| **Agents** | The session's subagents, with type, status and description |
+| **Agents** | The session's subagents, active ones first, with type, status, description, model, tokens used and how long they have run |
 | **Tools** | Total calls, the most used tools, and the latest calls grouped (`✓Bash×5`; `✓` ok, `✗` error, `⟳` running) |
 
 The active card lights up in cyan: Throughput while streaming, Agents while an agent runs, Tools while a tool runs.
@@ -79,7 +79,7 @@ All options live in `~/.claude/settings.json` (or in `/config`). Run `/reload` a
 | `tableStyle` | `box`, `rules`, `grid`, `minimal` | `box` | Table style. `box` puts each cell in a box. `rules` draws a line between rows. `grid` uses a heavier header line and wider spacing. `minimal` keeps only the header line. |
 | `toolRows` | `true`, `false` | `true` | Draws each tool call as one compact line. |
 | `toolStyle` | `chat`, `tree-dim`, `tree-bold`, `classic` | `chat` | How tool rows sit next to Claude's text. `chat` shows dimmed rows on the right. `tree-dim` shows dimmed rows under the sentence, with `⎿`. `tree-bold` is `tree-dim` plus one-line sentences in bold. `classic` keeps the original look. |
-| `toolOutput` | `full`, `quiet` | `full` | `quiet` sums up each call in plain words, keeps diffs, and shows only the last line of an error. Requires `toolRows`. |
+| `toolOutput` | `full`, `quiet` | `full` | `quiet` sums up each call in plain words, keeps diffs, and shows only the last line of an error. `ctrl+o` still shows everything. Requires `toolRows`. |
 | `copyButtons` | `true`, `false` | `true` | Copy buttons on code, tables, diagrams, lists and quotes. |
 | `mermaid` | `true`, `false` | `true` | Draws `mermaid` blocks as art. When off, the code stays as written. |
 | `mermaidAscii` | `true`, `false` | `false` | Draws diagrams with `+ - \| >`, for fonts without box-drawing characters. |
@@ -115,22 +115,22 @@ When you paste an image into the prompt, the draft only shows `[Image #1]`. neon
 - Thumbnails show in kitty and Ghostty, outside tmux. Elsewhere you see only `[Image #N] · 1.4 MB`.
 - With many images or a narrow terminal, only the captions remain.
 - `pastePreview: false` turns the preview off. It does not depend on `render`.
-- neon-hud reads the image from the file Claude Code writes when you paste (`/tmp/claude-<uid>/…/images/N.png`). That path is not part of the mods API: if a new Claude Code version moves it, the preview shows `prévia indisponível`.
+- neon-hud reads the image from the file Claude Code writes when you paste (`/tmp/claude-<uid>/…/images/N.png`). WebP, JPEG and GIF images show only the name, size and format. That path is not part of the mods API: if a new Claude Code version moves it, the preview shows `prévia indisponível`.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/hud` | Opens the pane, or reopens it after you close it with `×`. |
+| `/hud` | Opens the pane, or reopens it after you close it with `×`. Works mid-turn too, as does `/neon-hud`. |
 | `/neon-hud copy` | Copies Claude's last reply, as written. |
 | `/neon-hud copy code` | Copies the last code block of the last reply. |
 | `/neon-hud open [N]` | Opens media `N` in the OS default app. Without `N`, lists the last 10 as `[N] name`. |
 
-`/neon-hud` only exists while `render` is on.
+`/neon-hud copy` needs `render` on; `/neon-hud open` works with `render` or `mediaStrip`.
 
 ## Requirements
 
-A Claude Code version that supports *function hooks* mods (tested on 2.1.293). This API is still in early access and may change between versions.
+A Claude Code version that supports *function hooks* mods (tested on 2.1.356). This API is still in early access and may change between versions.
 
 ## Installation
 

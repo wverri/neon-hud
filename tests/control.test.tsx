@@ -188,7 +188,7 @@ test('ultracode indisponivel fica desligado', async ($, on) => {
   await again.unmount()
 })
 
-test('escolher um nivel de effort desliga o ultracode, como o /effort faz', async ($, on) => {
+test('escolher um nivel de effort mantem o ultracode, como o /effort faz', async ($, on) => {
   on('config.list', () => ({ value: [MODEL_ROW] }) as never)
   on('command.run', () => ({ text: 'ok' }))
   on('session.start', () => ({ cwd: '/tmp' }))
@@ -201,7 +201,22 @@ test('escolher um nivel de effort desliga o ultracode, como o /effort faz', asyn
   await mid.press({ key: 'effort:low' })
   await mid.unmount()
   const again = await $.ui.mount({ plugin: 'neon-hud', surface: 'terminal', ...PANE })
-  expect(textOf(await again.find({ type: 'Button', key: 'ultracode' }))).toContain('off')
+  expect(textOf(await again.find({ type: 'Button', key: 'ultracode' }))).toContain('━━● on')
+  expect(textOf(await again.find({ type: 'Button', key: 'effort:low' }))).toContain('●')
+  await again.unmount()
+})
+
+test('um nivel que o /effort nao aplicou nao aparece como escolhido', async ($, on) => {
+  on('config.list', () => ({ value: [MODEL_ROW] }) as never)
+  on('command.run', () => ({ text: 'Not applied: CLAUDE_CODE_EFFORT_LEVEL=low overrides effort this session' }))
+  on('session.start', () => ({ cwd: '/tmp' }))
+  on('session.id', () => ({ value: 'control-test' }) as never)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ plugin: 'neon-hud', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'effort:high' })
+  await ui.unmount()
+  const again = await $.ui.mount({ plugin: 'neon-hud', surface: 'terminal', ...PANE })
+  expect(textOf(await again.find({ type: 'Button', key: 'effort:high' }))).toContain('○')
   await again.unmount()
 })
 

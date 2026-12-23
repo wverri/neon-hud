@@ -23,15 +23,24 @@ type Node = { type?: unknown; children?: unknown; props?: { children?: unknown }
 const flat = (children: unknown): unknown[] =>
   Array.isArray(children) ? children.flatMap(flat) : children === undefined || children === null || children === false ? [] : [children]
 
+// Um Text e uma linha; um Box soma os filhos. O Raster da marca (claude-mem >= 17) nao conta.
+const textRows = (node: unknown): number => {
+  const n = node as Node | null
+  if (!n || typeof n !== 'object') return 0
+  if (n.type === 'Text') return 1
+  return n.type === 'Box' ? flat(n.children ?? n.props?.children).reduce<number>((sum, c) => sum + textRows(c), 0) : 0
+}
+
 /**
- * Quantas linhas o card do claude-mem desenha: os Text filhos da caixa, menos o titulo.
+ * Quantas linhas o card do claude-mem desenha, menos o titulo. O claude-mem 17 poe o titulo e as
+ * primeiras linhas numa caixa ao lado da marca e o resto embaixo: as duas partes contam.
  * undefined quando o formato nao e o esperado: a linha recolhida so deixa de mostrar a contagem.
  */
 export const countCardLines = (tree: unknown): number | undefined => {
   const box = tree as Node | null
   if (!box || typeof box !== 'object' || box.type !== 'Box') return undefined
-  const texts = flat(box.children ?? box.props?.children).filter(c => (c as Node)?.type === 'Text')
-  return texts.length > 1 ? texts.length - 1 : undefined
+  const rows = textRows(box)
+  return rows > 1 ? rows - 1 : undefined
 }
 
 export const headerHint = (isOpen: boolean, lines: number | undefined): string => {

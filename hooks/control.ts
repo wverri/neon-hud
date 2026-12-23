@@ -16,6 +16,9 @@ export function familyOf(model: string): string | undefined {
 // O /effort responde com texto mesmo quando recusa o ultracode (sem workflows, modelo sem suporte).
 const ULTRACODE_REFUSED = /needs|isn't available|not available|invalid|failed|cannot/i
 
+// O /effort tambem responde com texto quando o nivel nao vale: CLAUDE_CODE_EFFORT_LEVEL definido, modelo sem effort.
+const EFFORT_REFUSED = /^(not applied|couldn't|invalid|unknown|usage)|isn't used on|overrides (effort )?this session/i
+
 const control = atom({ plugin: 'neon-hud', key: 'control' } as const, {
   models: [],
   model: '',
@@ -67,13 +70,16 @@ export async function pickModel($: EngineInterface, value: string): Promise<void
 // O /effort espera a sessao ficar ociosa: escolhido no meio de um turno, vale a partir do proximo.
 export async function pickEffort($: EngineInterface, value: string): Promise<void> {
   if (!EFFORTS.includes(value as ModelEffort)) return
-  const ran = await $.command.run({ command: 'effort', args: value }).then(() => null, failure)
+  const ran = await $.command.run({ command: 'effort', args: value }).then(
+    r => (r.text !== undefined && EFFORT_REFUSED.test(r.text) ? r.text : null),
+    failure,
+  )
   if (ran !== null) {
     $.ui.toast(`Effort not changed: ${ran}`)
     return
   }
-  // `/effort <nivel>` tambem desliga o ultracode.
-  await update($, control, (c): HudControl => ({ ...c, effort: value, ultracode: false }))
+  // O ultracode e independente do nivel: `/effort <nivel>` nao o desliga.
+  await update($, control, (c): HudControl => ({ ...c, effort: value }))
   $.ui.toast(`Effort → ${value}`)
 }
 

@@ -16,8 +16,9 @@ export type CallWindow = { start: number; end?: number }
 
 export const toolKey = (name: string): string => name.replace(/^mcp__/, '')
 
-// Poll so espera o resultado de um script do Code Mode: nao e trabalho, nao entra na contagem.
-const UNCOUNTED = new Set(['Poll'])
+// Poll so espera o resultado de um script do Code Mode e SubagentHandback so entrega a resposta de um
+// subagente: nao sao trabalho, nao entram na contagem.
+const UNCOUNTED = new Set(['Poll', 'SubagentHandback'])
 export const isCounted = (name: string): boolean => !UNCOUNTED.has(name)
 
 /** As chamadas que o modelo pediu entram rodando: contadas, em recent como ⟳. */
